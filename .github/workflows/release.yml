@@ -1,24 +1,63 @@
 name: release
 
+# Releases v<version> from Cargo.toml. On master the release (and its tag) is
+# created when that version has no tag yet; pushing a v* tag by hand releases
+# it, as long as it matches Cargo.toml.
 on:
   push:
-    tags: 'v*'
+    branches: [ master ]
+    tags: [ 'v*' ]
 
 permissions:
   contents: write
 
+concurrency:
+  group: release
+  cancel-in-progress: false
+
 jobs:
+  check:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+      release: ${{ steps.version.outputs.release }}
+    steps:
+    - name: checkout the source code
+      uses: actions/checkout@v4
+    - name: decide whether to release
+      id: version
+      shell: bash
+      run: |
+        version=$(grep -m1 '^version = ' Cargo.toml | cut -d'"' -f2)
+        tag="v${version}"
+        echo "tag=${tag}" >> "$GITHUB_OUTPUT"
+        if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
+          if [[ "${GITHUB_REF_NAME}" != "${tag}" ]]; then
+            echo "::error::Tag ${GITHUB_REF_NAME} does not match Cargo.toml version ${version}"
+            exit 1
+          fi
+          echo "release=true" >> "$GITHUB_OUTPUT"
+        elif git ls-remote --exit-code --tags origin "refs/tags/${tag}" > /dev/null; then
+          echo "${tag} already exists, nothing to release"
+          echo "release=false" >> "$GITHUB_OUTPUT"
+        else
+          echo "release=true" >> "$GITHUB_OUTPUT"
+        fi
   create_release:
+    needs: check
+    if: needs.check.outputs.release == 'true'
     runs-on: ubuntu-latest
     steps:
     - name: create release
       uses: softprops/action-gh-release@v2
       with:
-        name: release ${{ github.ref_name }}
+        tag_name: ${{ needs.check.outputs.tag }}
+        target_commitish: ${{ github.sha }}
+        name: release ${{ needs.check.outputs.tag }}
         draft: false
         prerelease: false
   upload_assets:
-    needs: create_release
+    needs: [ check, create_release ]
     strategy:
       matrix:
         include:
@@ -43,4 +82,5 @@ jobs:
     - name: upload release assets
       uses: softprops/action-gh-release@v2
       with:
+        tag_name: ${{ needs.check.outputs.tag }}
         files: ${{ matrix.asset_name }}

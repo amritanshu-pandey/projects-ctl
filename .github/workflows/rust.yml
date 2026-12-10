@@ -28,6 +28,11 @@ jobs:
       run: ./target/release/projectsctl list
     - name: Run list wide
       run: ./target/release/projectsctl list --wide
+    - name: Run shell-init
+      run: |
+        export PATH="$PWD/target/release:$PATH"
+        eval "$(projectsctl shell-init bash)"
+        cd / && pcd test && test "$PWD" = "$GITHUB_WORKSPACE"
     - name: Run remove
       run: ./target/release/projectsctl remove .
     - name: Store executable as artefact

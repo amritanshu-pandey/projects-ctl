@@ -1,6 +1,7 @@
 mod cli;
 mod config;
 mod projects;
+mod shell;
 
 use anyhow::Result;
 use clap::Parser;
@@ -17,6 +18,12 @@ fn main() {
 }
 
 fn run(cli: Cli) -> Result<()> {
+    // Runs from shell startup files, so it must not touch the config or print anything else
+    if let Command::ShellInit { shell, cmd } = &cli.command {
+        print!("{}", shell::init_script(*shell, cmd));
+        return Ok(());
+    }
+
     let config = Config::init(&cli.config_home())?;
 
     match cli.command {
@@ -55,5 +62,6 @@ fn run(cli: Cli) -> Result<()> {
             };
             projects::open_project(&config, lookup, &value, &ide, show)
         }
+        Command::ShellInit { .. } => unreachable!("handled before loading the config"),
     }
 }

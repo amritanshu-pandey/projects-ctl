@@ -1,4 +1,5 @@
-use clap::{Parser, Subcommand, ValueEnum};
+use crate::projects::Lookup;
+use clap::{Args, Parser, Subcommand, ValueEnum};
 use std::env;
 
 pub const DEFAULT_CONFIG_HOME: &str = "~/.config/projects";
@@ -25,8 +26,31 @@ pub enum Command {
         #[arg(long)]
         name: Option<String>,
     },
-    /// Remove a project by its path
-    Remove { repository: String },
+    /// Remove a project, by ID, name or exact path
+    Remove {
+        #[command(flatten)]
+        project: Selector,
+    },
+    /// Remove projects whose directory no longer exists
+    Prune {
+        /// Only print what would be removed
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Find git repos under a directory and add the ones not added yet
+    ///
+    /// Each repo is named after its directory unless a project already has
+    /// that name. Hidden directories are skipped, and scanning stops at a repo,
+    /// so repos nested inside other repos are not added.
+    Scan {
+        directory: String,
+        /// How many directory levels below DIRECTORY to look
+        #[arg(long, default_value_t = 4)]
+        depth: usize,
+        /// Only print what would be added
+        #[arg(long)]
+        dry_run: bool,
+    },
     /// List projects
     List {
         #[arg(long)]
@@ -34,16 +58,8 @@ pub enum Command {
     },
     /// Open a project in an editor
     Open {
-        /// Find project by name (default: try ID, then name, then path)
-        #[arg(short, long, group = "lookup")]
-        name: bool,
-        /// Find project by ID
-        #[arg(short, long, group = "lookup")]
-        id: bool,
-        /// Find project by path
-        #[arg(short, long, group = "lookup")]
-        path: bool,
-        value: String,
+        #[command(flatten)]
+        project: Selector,
         #[arg(long, env = "PROJECTS_CTL_IDE_PATH", default_value = "code")]
         ide: String,
         /// Print path on stdout
@@ -61,6 +77,35 @@ pub enum Command {
         #[arg(long, default_value = "pcd", value_parser = parse_function_name)]
         cmd: String,
     },
+}
+
+/// Which project a command applies to
+#[derive(Debug, Args)]
+pub struct Selector {
+    /// Find project by name (default: try ID, then name, then path)
+    #[arg(short = 'n', long = "name", group = "lookup")]
+    by_name: bool,
+    /// Find project by ID
+    #[arg(short = 'i', long = "id", group = "lookup")]
+    by_id: bool,
+    /// Find project by path
+    #[arg(short = 'p', long = "path", group = "lookup")]
+    by_path: bool,
+    pub value: String,
+}
+
+impl Selector {
+    pub fn lookup(&self) -> Lookup {
+        if self.by_id {
+            Lookup::Id
+        } else if self.by_name {
+            Lookup::Name
+        } else if self.by_path {
+            Lookup::Path
+        } else {
+            Lookup::Auto
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]

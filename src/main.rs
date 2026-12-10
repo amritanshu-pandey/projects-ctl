@@ -7,7 +7,6 @@ use anyhow::Result;
 use clap::Parser;
 use cli::{Cli, Command};
 use config::{Config, canonicalise_path};
-use projects::Lookup;
 
 fn main() {
     env_logger::init();
@@ -39,28 +38,18 @@ fn run(cli: Cli) -> Result<()> {
             &remote_name,
             name,
         ),
-        Command::Remove { repository } => {
-            projects::remove_project(&config, &canonicalise_path(&repository)?)
+        Command::Remove { project } => {
+            projects::remove_project(&config, project.lookup(), &project.value)
         }
+        Command::Prune { dry_run } => projects::prune(&config, dry_run),
+        Command::Scan {
+            directory,
+            depth,
+            dry_run,
+        } => projects::scan(&config, &canonicalise_path(&directory)?, depth, dry_run),
         Command::List { wide } => projects::list_repositories(&config, wide),
-        Command::Open {
-            id,
-            name,
-            path,
-            value,
-            ide,
-            show,
-        } => {
-            let lookup = if id {
-                Lookup::Id
-            } else if path {
-                Lookup::Path
-            } else if name {
-                Lookup::Name
-            } else {
-                Lookup::Auto
-            };
-            projects::open_project(&config, lookup, &value, &ide, show)
+        Command::Open { project, ide, show } => {
+            projects::open_project(&config, project.lookup(), &project.value, &ide, show)
         }
         Command::ShellInit { .. } => unreachable!("handled before loading the config"),
     }

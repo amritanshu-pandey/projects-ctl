@@ -1,38 +1,42 @@
 mod cli;
 mod config;
 mod projects;
-mod util;
+
+use anyhow::Result;
+use clap::Parser;
+use cli::{Cli, Command};
+use config::{Config, canonicalise_path};
+use projects::Lookup;
 
 fn main() {
     env_logger::init();
-    let args = cli::get_cli_args();
-    let cli_subcommands = args.commands;
+    if let Err(error) = run(Cli::parse()) {
+        eprintln!("{:#} ❌", error);
+        std::process::exit(1);
+    }
+}
 
-    config::ensure_config_dir_exist(&config::canonicalise_path(&args.config_home)).expect(
-        &format!("Unable to create config home: {}", &args.config_home),
-    );
-    config::ensure_config_file_exist("projects.yaml").expect("Unable to create empty config file");
+fn run(cli: Cli) -> Result<()> {
+    let config = Config::init(&cli.config_home())?;
 
-    let result = match cli_subcommands {
-        cli::Subcommands::Add {
+    match cli.command {
+        Command::Add {
             repository,
             remote_url,
             remote_name,
             name,
         } => projects::add_project(
-            &config::canonicalise_path(&repository),
+            &config,
+            &canonicalise_path(&repository)?,
             remote_url,
-            remote_name,
+            &remote_name,
             name,
         ),
-        cli::Subcommands::Remove { repository } => {
-            projects::remove_project(&config::canonicalise_path(&repository))
+        Command::Remove { repository } => {
+            projects::remove_project(&config, &canonicalise_path(&repository)?)
         }
-        cli::Subcommands::List { wide } => {
-            projects::list_repositories(wide);
-            Ok(())
-        }
-        cli::Subcommands::Open {
+        Command::List { wide } => projects::list_repositories(&config, wide),
+        Command::Open {
             id,
             name,
             path,
@@ -41,20 +45,15 @@ fn main() {
             show,
         } => {
             let lookup = if id {
-                projects::Lookup::Id
+                Lookup::Id
             } else if path {
-                projects::Lookup::Path
+                Lookup::Path
             } else if name {
-                projects::Lookup::Name
+                Lookup::Name
             } else {
-                projects::Lookup::Auto
+                Lookup::Auto
             };
-            projects::open_project(lookup, &value, &ide, show)
+            projects::open_project(&config, lookup, &value, &ide, show)
         }
-    };
-
-    if let Err(message) = result {
-        eprintln!("{} ❌", message);
-        std::process::exit(1);
     }
 }

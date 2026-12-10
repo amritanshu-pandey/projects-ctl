@@ -1,68 +1,63 @@
-use crate::config::canonicalise_path;
+use clap::{Parser, Subcommand};
 use std::env;
-use structopt::StructOpt;
 
-#[derive(Debug, PartialEq, StructOpt)]
+pub const DEFAULT_CONFIG_HOME: &str = "~/.config/projects";
+
+#[derive(Debug, Parser)]
+#[command(about = "Manage git repos", version)]
 pub struct Cli {
-    #[structopt(
-        long = "config-home",
-        default_value = "~/.config/projects",
-        env = "PROJECTS_CTL_CONFIG_HOME"
-    )]
-    pub config_home: String,
-    #[structopt(subcommand)]
-    pub commands: Subcommands,
+    /// Directory holding projects.yaml [default: ~/.config/projects]
+    #[arg(long = "config-home", env = "PROJECTS_CTL_CONFIG_HOME")]
+    config_home: Option<String>,
+    #[command(subcommand)]
+    pub command: Command,
 }
 
-#[derive(Debug, PartialEq, StructOpt)]
-#[structopt(about = "Manage git repos")]
-pub enum Subcommands {
+#[derive(Debug, Subcommand)]
+pub enum Command {
+    /// Add a project
     Add {
         repository: String,
-        #[structopt(long)]
+        #[arg(long)]
         remote_url: Option<String>,
-        #[structopt(long, default_value = "origin")]
+        #[arg(long, default_value = "origin")]
         remote_name: String,
-        #[structopt(long)]
+        #[arg(long)]
         name: Option<String>,
     },
-    Remove {
-        repository: String,
-    },
+    /// Remove a project by its path
+    Remove { repository: String },
+    /// List projects
     List {
-        #[structopt(long)]
+        #[arg(long)]
         wide: bool,
     },
+    /// Open a project in an editor
     Open {
-        #[structopt(
-            short,
-            long,
-            help = "Find project by name (default: try ID, then name, then path)"
-        )]
+        /// Find project by name (default: try ID, then name, then path)
+        #[arg(short, long, group = "lookup")]
         name: bool,
-        #[structopt(short, long, help = "Find project by ID")]
+        /// Find project by ID
+        #[arg(short, long, group = "lookup")]
         id: bool,
-        #[structopt(short, long, help = "Find project by path")]
+        /// Find project by path
+        #[arg(short, long, group = "lookup")]
         path: bool,
         value: String,
-        #[structopt(long, env = "PROJECTS_CTL_IDE_PATH", default_value = "code")]
+        #[arg(long, env = "PROJECTS_CTL_IDE_PATH", default_value = "code")]
         ide: String,
-        #[structopt(short, long, help = "Print path on stdout")]
+        /// Print path on stdout
+        #[arg(short, long)]
         show: bool,
     },
 }
 
-pub fn get_cli_args() -> Cli {
-    // Keep honouring the old variable name used before the PROJECTS_CTL_ prefix
-    if env::var_os("PROJECTS_CTL_CONFIG_HOME").is_none() {
-        if let Some(value) = env::var_os("PROJECTS_CLI_CONFIG_HOME") {
-            env::set_var("PROJECTS_CTL_CONFIG_HOME", value);
-        }
+impl Cli {
+    pub fn config_home(&self) -> String {
+        // Keep honouring the old variable name used before the PROJECTS_CTL_ prefix
+        self.config_home
+            .clone()
+            .or_else(|| env::var("PROJECTS_CLI_CONFIG_HOME").ok())
+            .unwrap_or_else(|| DEFAULT_CONFIG_HOME.to_string())
     }
-    let cli_args = Cli::from_args();
-    cli_args
-}
-
-pub fn get_config_home() -> String {
-    canonicalise_path(&get_cli_args().config_home)
 }

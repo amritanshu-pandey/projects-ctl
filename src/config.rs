@@ -1,100 +1,102 @@
-extern crate shellexpand;
-use crate::cli::get_config_home;
-use crate::util;
-use log;
-extern crate path_absolutize;
-use path_abs::PathAbs;
+use anyhow::{Context, Result};
 use std::fs;
-use std::path::Path;
+use std::io::Write;
+use std::path::{Path, PathBuf};
 
-pub fn canonicalise_path(path: &str) -> String {
-    let expanded_dir: &str = &shellexpand::tilde(path);
+const CONFIG_FILE: &str = "projects.yaml";
 
-    match fs::metadata(expanded_dir) {
-        Ok(..) => {
-            let path = match fs::canonicalize(expanded_dir) {
-                Ok(path) => path,
-                Err(..) => panic!("Unable to canonicalise the path: {}", expanded_dir),
-            };
-            path.to_str()
-                .expect("Unable to convert resolved path to string")
-                .to_string()
+/// Expands `~` and makes the path absolute, resolving symlinks when the path exists.
+pub fn canonicalise_path(path: &str) -> Result<String> {
+    let expanded = shellexpand::tilde(path);
+    let expanded = Path::new(expanded.as_ref());
+    let resolved = match fs::canonicalize(expanded) {
+        Ok(path) => path,
+        Err(..) => std::path::absolute(expanded)
+            .with_context(|| format!("Unable to resolve path: {}", expanded.display()))?,
+    };
+    resolved
+        .into_os_string()
+        .into_string()
+        .map_err(|p| anyhow::anyhow!("Path is not valid UTF-8: {}", p.to_string_lossy()))
+}
+
+pub struct Config {
+    file: PathBuf,
+}
+
+impl Config {
+    /// Creates the config directory and an empty projects file if they are missing.
+    pub fn init(home: &str) -> Result<Config> {
+        let home = PathBuf::from(canonicalise_path(home)?);
+        if !home.exists() {
+            eprintln!("Creating config 🏠: {}", home.display());
+            fs::create_dir_all(&home)
+                .with_context(|| format!("Unable to create config home: {}", home.display()))?;
         }
-        Err(..) => {
-            let expanded_dir = match PathAbs::new(expanded_dir) {
-                Ok(path) => path,
-                Err(..) => panic!("Unable to convert normalised path to fs::path"),
-            };
-            expanded_dir
-                .as_path()
-                .to_str()
-                .expect("Unable to convert resolved path to string")
-                .to_string()
+
+        let file = home.join(CONFIG_FILE);
+        if !file.exists() {
+            eprintln!("Creating config 🗃: {}", file.display());
+            write_atomic(&file, "---\nprojects: []\n")?;
         }
+        Ok(Config { file })
+    }
+
+    pub fn read(&self) -> Result<String> {
+        fs::read_to_string(&self.file)
+            .with_context(|| format!("Unable to read config file: {}", self.file.display()))
+    }
+
+    pub fn write(&self, content: &str) -> Result<()> {
+        write_atomic(&self.file, content)
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.file
     }
 }
 
-pub fn ensure_config_dir_exist(directory: &str) -> std::io::Result<()> {
-    match fs::metadata(directory) {
-        Ok(..) => {
-            log::debug!("Config home directory exist: {}", directory);
-        }
-        Err(..) => {
-            log::debug!("Config home directory doesn't exist: {}", directory);
-            eprintln!("Creating config 🏠: {}", directory);
-            fs::create_dir_all(directory)?;
-        }
+// Write to a temporary file next to the target and rename it over, so an
+// interrupted write never leaves a half-written config behind.
+fn write_atomic(path: &Path, content: &str) -> Result<()> {
+    let tmp = path.with_extension("yaml.tmp");
+    let result = (|| -> std::io::Result<()> {
+        let mut file = fs::File::create(&tmp)?;
+        file.write_all(content.as_bytes())?;
+        file.sync_all()?;
+        fs::rename(&tmp, path)
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&tmp);
     }
-    Ok(())
+    result.with_context(|| format!("Unable to write config file: {}", path.display()))
 }
 
-pub fn ensure_config_file_exist(filename: &str) -> std::io::Result<()> {
-    let config_file_home = get_config_home();
-    let config_file_pathbuf = Path::new(&config_file_home);
-    let config_file_path = config_file_pathbuf.join(filename);
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-    let config_file = match config_file_path.to_str() {
-        Some(filename) => filename,
-        None => panic!("Unable to get project config file path!"),
-    };
-
-    match fs::metadata(config_file) {
-        Ok(..) => {
-            log::debug!("Config file exists: {}", config_file);
-        }
-        Err(..) => {
-            log::debug!("Config file doesn't exist: {}", config_file);
-            eprintln!("Creating config 🗃: {}", config_file);
-            fs::File::create(config_file)?;
-            fs::write(config_file, b"---\nprojects: []\n")?;
-        }
+    #[test]
+    fn init_creates_empty_config() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("nested/config");
+        let config = Config::init(home.to_str().unwrap()).unwrap();
+        assert_eq!(config.read().unwrap(), "---\nprojects: []\n");
     }
-    Ok(())
-}
 
-pub fn read_config_file(filename: &str) -> String {
-    let config_file_home = get_config_home();
-    let config_file_pathbuf = Path::new(&config_file_home);
-    let config_file_path = config_file_pathbuf.join(filename);
+    #[test]
+    fn write_replaces_content_and_leaves_no_temp_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = Config::init(dir.path().to_str().unwrap()).unwrap();
+        config.write("projects: []\nlast_id: 3\n").unwrap();
+        assert_eq!(config.read().unwrap(), "projects: []\nlast_id: 3\n");
+        assert!(!dir.path().join("projects.yaml.tmp").exists());
+    }
 
-    let config_file = match config_file_path.to_str() {
-        Some(filename) => filename,
-        None => panic!("Unable to get project config file path!"),
-    };
-
-    let content = util::read_file(config_file.to_string());
-    content
-}
-
-pub fn write_config_file(filename: &str, content: &str) {
-    let config_file_home = get_config_home();
-    let config_file_pathbuf = Path::new(&config_file_home);
-    let config_file_path = config_file_pathbuf.join(filename);
-
-    let config_file = match config_file_path.to_str() {
-        Some(filename) => filename,
-        None => panic!("Unable to get project config file path!"),
-    };
-
-    util::write_file(content.to_string(), config_file.to_string());
+    #[test]
+    fn canonicalise_makes_missing_paths_absolute() {
+        let path = canonicalise_path("does-not-exist").unwrap();
+        assert!(Path::new(&path).is_absolute());
+        assert!(path.ends_with("does-not-exist"));
+    }
 }

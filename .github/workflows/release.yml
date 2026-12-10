@@ -1,8 +1,8 @@
 name: release
 
-# Releases v<version> from Cargo.toml. On master the release (and its tag) is
-# created when that version has no tag yet; pushing a v* tag by hand releases
-# it, as long as it matches Cargo.toml.
+# Runs the checks in rust.yml, then releases v<version> from Cargo.toml if they
+# pass. On master the release (and its tag) is created when that version has no
+# tag yet; pushing a v* tag by hand releases it, as long as it matches Cargo.toml.
 on:
   push:
     branches: [ master ]
@@ -11,12 +11,11 @@ on:
 permissions:
   contents: write
 
-concurrency:
-  group: release
-  cancel-in-progress: false
-
 jobs:
+  test:
+    uses: ./.github/workflows/rust.yml
   check:
+    needs: test
     runs-on: ubuntu-latest
     outputs:
       tag: ${{ steps.version.outputs.tag }}

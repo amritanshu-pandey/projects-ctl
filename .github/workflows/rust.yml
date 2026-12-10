@@ -1,10 +1,11 @@
 name: Rust
 
+# Pushes to master and v* tags run these checks through release.yml, which
+# only releases once they pass.
 on:
-  push:
-    branches: [ master ]
   pull_request:
     branches: [ master ]
+  workflow_call:
 
 env:
   CARGO_TERM_COLOR: always

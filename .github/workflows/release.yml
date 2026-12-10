@@ -27,7 +27,7 @@ jobs:
             asset_name: projectsctl-linux-x64.tar.gz
           - os: macos-latest
             artifact_name: projectsctl
-            asset_name: projectsctl-darwin-x64.tar.gz
+            asset_name: projectsctl-darwin-arm64.tar.gz
           - os: windows-latest
             artifact_name: projectsctl.exe
             asset_name: projectsctl-win-x64.tar.gz
